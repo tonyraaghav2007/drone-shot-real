@@ -1,0 +1,974 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Drone Architectural MP4 Generator</title>
+</head>
+<body>
+<script type="module">
+import { muxH264ToMp4 } from './mp4-muxer.js';
+
+const WIDTH = 1280;
+const HEIGHT = 720;
+const SS_WIDTH = 1920;
+const SS_HEIGHT = 1080;
+const FPS = 30;
+const DURATION_SEC = 12;
+const TOTAL_FRAMES = FPS * DURATION_SEC; // 360 frames
+
+// --- Math helpers ---
+const v3 = {
+  sub: (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]],
+  add: (a, b) => [a[0]+b[0], a[1]+b[1], a[2]+b[2]],
+  scale: (a, s) => [a[0]*s, a[1]*s, a[2]*s],
+  dot: (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2],
+  cross: (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]],
+  norm: (a) => {
+    const l = Math.hypot(a[0], a[1], a[2]) || 1;
+    return [a[0]/l, a[1]/l, a[2]/l];
+  },
+  lerp: (a, b, t) => [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t],
+};
+
+function mat4Perspective(fovRad, aspect, near, far) {
+  const f = 1.0 / Math.tan(fovRad / 2);
+  const nf = 1 / (near - far);
+  return new Float32Array([
+    f / aspect, 0, 0, 0,
+    0, f, 0, 0,
+    0, 0, (far + near) * nf, -1,
+    0, 0, 2 * far * near * nf, 0,
+  ]);
+}
+
+function mat4LookAt(eye, target, up) {
+  const z = v3.norm(v3.sub(eye, target));
+  const x = v3.norm(v3.cross(up, z));
+  const y = v3.cross(z, x);
+  return new Float32Array([
+    x[0], y[0], z[0], 0,
+    x[1], y[1], z[1], 0,
+    x[2], y[2], z[2], 0,
+    -v3.dot(x, eye), -v3.dot(y, eye), -v3.dot(z, eye), 1,
+  ]);
+}
+
+function mat4Mul(a, b) {
+  const out = new Float32Array(16);
+  for (let col = 0; col < 4; col++) {
+    for (let row = 0; row < 4; row++) {
+      out[col * 4 + row] =
+        a[0 * 4 + row] * b[col * 4 + 0] +
+        a[1 * 4 + row] * b[col * 4 + 1] +
+        a[2 * 4 + row] * b[col * 4 + 2] +
+        a[3 * 4 + row] * b[col * 4 + 3];
+    }
+  }
+  return out;
+}
+
+function projectPoint(vp, p) {
+  const x = vp[0]*p[0] + vp[4]*p[1] + vp[8]*p[2] + vp[12];
+  const y = vp[1]*p[0] + vp[5]*p[1] + vp[9]*p[2] + vp[13];
+  const z = vp[2]*p[0] + vp[6]*p[1] + vp[10]*p[2] + vp[14];
+  const w = vp[3]*p[0] + vp[7]*p[1] + vp[11]*p[2] + vp[15];
+  if (w <= 0.01) return null;
+  const ndcX = x / w;
+  const ndcY = y / w;
+  const ndcZ = z / w;
+  if (ndcZ < -1 || ndcZ > 1) return null;
+  return {
+    x: +(ndcX * 0.5 + 0.5).toFixed(4),
+    y: +(0.5 - ndcY * 0.5).toFixed(4),
+  };
+}
+
+// Smooth cubic Catmull-Rom spline for cinematic drone flight
+function catmullRom(pts, t) {
+  const n = pts.length - 1;
+  const scaled = Math.max(0, Math.min(n - 0.0001, t * n));
+  const i = Math.floor(scaled);
+  const f = scaled - i;
+  const p0 = pts[Math.max(0, i - 1)];
+  const p1 = pts[i];
+  const p2 = pts[Math.min(n, i + 1)];
+  const p3 = pts[Math.min(n, i + 2)];
+  const f2 = f * f;
+  const f3 = f2 * f;
+  return [0, 1, 2].map(k =>
+    0.5 * (
+      (2 * p1[k]) +
+      (-p0[k] + p2[k]) * f +
+      (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * f2 +
+      (-p0[k] + 3 * p1[k] - 3 * p2[k] + p3[k]) * f3
+    )
+  );
+}
+
+// Drone flight path waypoints — sweeping front/east architectural arc
+const CAM_EYE_PATH = [
+  [-26, 7.0, 40],   // Low wide approach across the bay
+  [-13, 8.5, 32],   // Sweeping closer toward waterfront podium & pool
+  [3,  10.8, 28],   // Banking past cantilevered terrace & atrium
+  [21, 14.5, 22],   // Orbiting east corner showing bronze louvers & skybridge
+  [24, 21.5, 11],   // Rising along louver tower
+  [16, 28.5, 14],   // Ascending over solar canopy & glowing helipad crown
+  [7,  30.5, 11],   // Final dramatic crown reveal overlooking helipad & bay
+];
+
+const CAM_TARGET_PATH = [
+  [0, 9.5, 0],
+  [0.5, 7.5, 1.5],
+  [2.0, 7.5, 3.0],
+  [0.5, 10.0, 0.5],
+  [0.0, 14.5, 0.5],
+  [1.5, 21.5, 0.5],
+  [2.5, 22.8, 1.0],
+];
+
+// --- Geometry Builder ---
+// Vertex attributes: pos(3), normal(3), uv(2), matId(1) -> 9 floats per vertex
+const MAT = {
+  CONCRETE: 0,
+  DARK_METAL: 1,
+  GLASS: 2,
+  TIMBER: 3,
+  BRONZE_LOUVER: 4,
+  POOL_WATER: 5,
+  EMISSIVE_WARM: 6,
+  EMISSIVE_CYAN: 7,
+  GREENERY: 8,
+  HELIPAD: 9,
+  CITY_SILHOUETTE: 10,
+};
+
+class MeshBuilder {
+  constructor() {
+    this.verts = [];
+    this.indices = [];
+  }
+
+  addQuad(p0, p1, p2, p3, normal, matId, uvScale = [1, 1]) {
+    const base = this.verts.length / 9;
+    const uvs = [[0, 0], [uvScale[0], 0], [uvScale[0], uvScale[1]], [0, uvScale[1]]];
+    const pts = [p0, p1, p2, p3];
+    for (let i = 0; i < 4; i++) {
+      this.verts.push(
+        pts[i][0], pts[i][1], pts[i][2],
+        normal[0], normal[1], normal[2],
+        uvs[i][0], uvs[i][1],
+        matId
+      );
+    }
+    this.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+
+  addBox(cx, cy, cz, sx, sy, sz, matId, rotY = 0, uvPerUnit = 0.25) {
+    const hx = sx / 2, hy = sy / 2, hz = sz / 2;
+    const c = Math.cos(rotY), s = Math.sin(rotY);
+    const xf = (x, y, z) => [cx + x * c - z * s, cy + y, cz + x * s + z * c];
+    const nr = (x, y, z) => [x * c - z * s, y, x * s + z * c];
+
+    // +Z front
+    this.addQuad(xf(-hx,-hy,hz), xf(hx,-hy,hz), xf(hx,hy,hz), xf(-hx,hy,hz), nr(0,0,1), matId, [sx*uvPerUnit, sy*uvPerUnit]);
+    // -Z back
+    this.addQuad(xf(hx,-hy,-hz), xf(-hx,-hy,-hz), xf(-hx,hy,-hz), xf(hx,hy,-hz), nr(0,0,-1), matId, [sx*uvPerUnit, sy*uvPerUnit]);
+    // +X right
+    this.addQuad(xf(hx,-hy,hz), xf(hx,-hy,-hz), xf(hx,hy,-hz), xf(hx,hy,hz), nr(1,0,0), matId, [sz*uvPerUnit, sy*uvPerUnit]);
+    // -X left
+    this.addQuad(xf(-hx,-hy,-hz), xf(-hx,-hy,hz), xf(-hx,hy,hz), xf(-hx,hy,-hz), nr(-1,0,0), matId, [sz*uvPerUnit, sy*uvPerUnit]);
+    // +Y top
+    this.addQuad(xf(-hx,hy,hz), xf(hx,hy,hz), xf(hx,hy,-hz), xf(-hx,hy,-hz), nr(0,1,0), matId, [sx*uvPerUnit, sz*uvPerUnit]);
+    // -Y bottom
+    this.addQuad(xf(-hx,-hy,-hz), xf(hx,-hy,-hz), xf(hx,-hy,hz), xf(-hx,-hy,hz), nr(0,-1,0), matId, [sx*uvPerUnit, sz*uvPerUnit]);
+  }
+
+  addTiltedBeam(pA, pB, width, height, matId) {
+    const dir = v3.sub(pB, pA);
+    const len = Math.hypot(dir[0], dir[1], dir[2]);
+    const forward = v3.scale(dir, 1 / (len || 1));
+    const right = v3.norm(v3.cross(forward, [0, 1, 0]));
+    const up = v3.cross(right, forward);
+    const hw = width / 2, hh = height / 2;
+    const pt = (base, r, u) => [
+      base[0] + right[0]*r + up[0]*u,
+      base[1] + right[1]*r + up[1]*u,
+      base[2] + right[2]*r + up[2]*u,
+    ];
+    const a0 = pt(pA, -hw, -hh), a1 = pt(pA, hw, -hh), a2 = pt(pA, hw, hh), a3 = pt(pA, -hw, hh);
+    const b0 = pt(pB, -hw, -hh), b1 = pt(pB, hw, -hh), b2 = pt(pB, hw, hh), b3 = pt(pB, -hw, hh);
+    this.addQuad(a0, a1, b1, b0, v3.scale(up, -1), matId, [width, len*0.2]);
+    this.addQuad(a3, b3, b2, a2, up, matId, [width, len*0.2]);
+    this.addQuad(a1, a2, b2, b1, right, matId, [height, len*0.2]);
+    this.addQuad(b0, b3, a3, a0, v3.scale(right, -1), matId, [height, len*0.2]);
+    this.addQuad(a0, a3, a2, a1, v3.scale(forward, -1), matId, [width, height]);
+    this.addQuad(b0, b1, b2, b3, forward, matId, [width, height]);
+  }
+
+  addCylinder(cx, cy, cz, r, h, segs, matId) {
+    const baseBot = this.verts.length / 9;
+    for (let i = 0; i <= segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      const nx = Math.cos(a), nz = Math.sin(a);
+      this.verts.push(cx + nx*r, cy, cz + nz*r, nx, 0, nz, i/segs, 0, matId);
+      this.verts.push(cx + nx*r, cy + h, cz + nz*r, nx, 0, nz, i/segs, 1, matId);
+    }
+    for (let i = 0; i < segs; i++) {
+      const idx = baseBot + i * 2;
+      this.indices.push(idx, idx+2, idx+3, idx, idx+3, idx+1);
+    }
+    // Top cap
+    const topCenter = this.verts.length / 9;
+    this.verts.push(cx, cy + h, cz, 0, 1, 0, 0.5, 0.5, matId);
+    for (let i = 0; i < segs; i++) {
+      const a0 = (i / segs) * Math.PI * 2;
+      const a1 = ((i + 1) / segs) * Math.PI * 2;
+      const v1 = this.verts.length / 9;
+      this.verts.push(cx + Math.cos(a0)*r, cy + h, cz + Math.sin(a0)*r, 0, 1, 0, 0.5 + 0.5*Math.cos(a0), 0.5 + 0.5*Math.sin(a0), matId);
+      this.verts.push(cx + Math.cos(a1)*r, cy + h, cz + Math.sin(a1)*r, 0, 1, 0, 0.5 + 0.5*Math.cos(a1), 0.5 + 0.5*Math.sin(a1), matId);
+      this.indices.push(topCenter, v1, v1 + 1);
+    }
+  }
+}
+
+function buildSolsticePavilion() {
+  const m = new MeshBuilder();
+
+  // 1. Coastal stone plinth & waterfront pier
+  m.addBox(0, 0.45, 2, 34, 0.9, 26, MAT.CONCRETE, 0, 0.12);
+  m.addBox(-5.2, 0.96, 11.4, 14.5, 0.18, 4.4, MAT.TIMBER, 0, 0.25); // Waterfront boardwalk deck (West)
+
+  // 2. Infinity Reflection Pool on the front-east terrace (no overlap with boardwalk)
+  m.addBox(6.8, 0.98, 10.6, 10.8, 0.14, 4.8, MAT.POOL_WATER, 0, 0.5);
+  // Glowing cyan perimeter LED strip under pool coping
+  m.addBox(6.8, 1.02, 13.02, 10.9, 0.08, 0.08, MAT.EMISSIVE_CYAN);
+  m.addBox(6.8, 1.02, 8.18, 10.9, 0.08, 0.08, MAT.EMISSIVE_CYAN);
+  m.addBox(12.22, 1.02, 10.6, 0.08, 0.08, 4.9, MAT.EMISSIVE_CYAN);
+  m.addBox(1.38, 1.02, 10.6, 0.08, 0.08, 4.9, MAT.EMISSIVE_CYAN);
+
+  // 3. Double-Height Glass Atrium Podium (y: 0.9 .. 5.2)
+  m.addBox(0.5, 3.05, 0.5, 17.5, 4.3, 11.5, MAT.GLASS, 0, 0.28);
+  // Podium roof slab
+  m.addBox(0.5, 5.3, 0.5, 19.2, 0.45, 13.0, MAT.CONCRETE, 0, 0.15);
+  // Sculpted perimeter steel columns around podium
+  for (let x = -8; x <= 9; x += 3.4) {
+    m.addBox(x, 3.05, 6.6, 0.36, 4.3, 0.36, MAT.DARK_METAL);
+    m.addBox(x, 3.05, -5.6, 0.36, 4.3, 0.36, MAT.DARK_METAL);
+  }
+  // Warm interior atrium light strips
+  m.addBox(0.5, 4.95, 5.2, 14.0, 0.14, 0.28, MAT.EMISSIVE_WARM);
+
+  // 4. Cantilevered Sky Terrace (Level 4, jutting out +Z and +X over the infinity pool!)
+  m.addBox(5.8, 7.6, 5.2, 12.6, 0.42, 9.2, MAT.CONCRETE, 0, 0.15);
+  m.addBox(5.8, 7.36, 5.2, 12.3, 0.08, 8.9, MAT.TIMBER, 0, 0.3); // Warm cedar soffit underneath!
+  // Glass balustrades around sky terrace
+  m.addBox(5.8, 8.3, 9.75, 12.4, 1.0, 0.08, MAT.GLASS);
+  m.addBox(12.05, 8.3, 5.2, 0.08, 1.0, 9.1, MAT.GLASS);
+  m.addBox(-0.45, 8.3, 7.5, 0.08, 1.0, 4.5, MAT.GLASS);
+  // Connected Terrace Pergola Frame & Louvers
+  m.addBox(6.2, 10.22, 2.2, 8.4, 0.18, 0.24, MAT.DARK_METAL); // Rear header beam
+  m.addBox(6.2, 10.22, 8.2, 8.4, 0.18, 0.24, MAT.DARK_METAL); // Front header beam
+  for (let x = 2.2; x <= 10.2; x += 1.6) {
+    m.addBox(x, 10.32, 5.2, 0.16, 0.16, 6.2, MAT.BRONZE_LOUVER);
+  }
+  m.addBox(2.2, 8.95, 2.2, 0.26, 2.5, 0.26, MAT.DARK_METAL);
+  m.addBox(10.2, 8.95, 2.2, 0.26, 2.5, 0.26, MAT.DARK_METAL);
+  m.addBox(2.2, 8.95, 8.2, 0.26, 2.5, 0.26, MAT.DARK_METAL);
+  m.addBox(10.2, 8.95, 8.2, 0.26, 2.5, 0.26, MAT.DARK_METAL);
+  // Terrace architectural planters & greenery
+  for (const [tx, tz] of [[1.0, 8.5], [10.6, 8.5], [-7.5, 9.5], [-10.5, 9.5], [13.8, 2.5]]) {
+    const baseY = (tz > 9.0 || tx > 12.5) ? 0.9 : 7.8;
+    m.addBox(tx, baseY + 0.25, tz, 1.4, 0.5, 1.4, MAT.CONCRETE);
+    m.addCylinder(tx, baseY + 0.5, tz, 0.12, 1.1, 8, MAT.TIMBER);
+    m.addCylinder(tx, baseY + 1.4, tz, 0.85, 1.1, 10, MAT.GREENERY);
+    m.addCylinder(tx, baseY + 2.2, tz, 0.55, 0.7, 10, MAT.GREENERY);
+  }
+
+  // 5. Main Sculptural Glass Tower (y: 5.5 .. 22.5)
+  m.addBox(1.2, 14.0, -0.8, 11.4, 17.0, 8.8, MAT.GLASS, 0, 0.34);
+  // Horizontal floor slab bands on the main tower
+  for (let y = 7.6; y <= 22.4; y += 2.4) {
+    m.addBox(1.2, y, -0.8, 11.75, 0.24, 9.15, MAT.CONCRETE, 0, 0.2);
+  }
+  // Kinetic champagne-bronze vertical solar louver fins on East & South facades
+  for (let x = -4.2; x <= 6.6; x += 0.9) {
+    m.addBox(x, 14.2, 3.72, 0.11, 16.5, 0.38, MAT.BRONZE_LOUVER, 0.35);
+  }
+  for (let z = -4.8; z <= 3.2; z += 0.9) {
+    m.addBox(7.05, 14.2, z, 0.38, 16.5, 0.11, MAT.BRONZE_LOUVER, 0.35);
+  }
+  // Structural core spine
+  m.addBox(1.2, 14.5, -5.1, 5.2, 18.0, 1.1, MAT.CONCRETE, 0, 0.15);
+
+  // 6. Secondary West Gallery Wing (x: -10.5, y: 0.9 .. 12.0)
+  m.addBox(-10.5, 6.2, -1.2, 6.4, 10.6, 8.0, MAT.CONCRETE, 0, 0.15);
+  m.addBox(-10.5, 6.4, 2.85, 5.0, 8.6, 0.18, MAT.GLASS, 0, 0.2);
+  // Warm accent strip on gallery wing
+  m.addBox(-10.5, 11.6, 2.8, 5.8, 0.14, 0.18, MAT.EMISSIVE_WARM);
+
+  // 7. Diagonal Glass Skybridge connecting Tower & West Gallery Wing
+  m.addTiltedBeam([-7.4, 9.2, 0.2], [-4.3, 12.4, 0.2], 2.8, 2.3, MAT.GLASS);
+  m.addTiltedBeam([-7.4, 8.0, 0.2], [-4.3, 11.2, 0.2], 3.0, 0.28, MAT.DARK_METAL);
+  m.addTiltedBeam([-7.4, 10.4, 0.2], [-4.3, 13.6, 0.2], 3.0, 0.28, MAT.CONCRETE);
+  m.addTiltedBeam([-7.4, 8.2, 1.65], [-4.3, 11.4, 1.65], 0.12, 0.12, MAT.EMISSIVE_WARM);
+
+  // 8. Rooftop Crown: Sky Observatory, Solar Louver Canopy & Helipad (y: 22.6 .. 25.4)
+  m.addBox(1.2, 22.7, -0.8, 12.8, 0.45, 10.0, MAT.CONCRETE, 0, 0.15);
+  // Glass Sky Observatory Lounge on north half of roof
+  m.addBox(-1.2, 23.8, -2.5, 6.4, 2.0, 4.6, MAT.GLASS, 0, 0.25);
+  // Floating Solar Louver Canopy spanning above observatory
+  m.addBox(0.5, 25.15, -1.8, 10.8, 0.22, 6.4, MAT.DARK_METAL, 0, 0.2);
+  for (let x = -4.2; x <= 5.2; x += 0.85) {
+    m.addBox(x, 25.32, -1.8, 0.45, 0.08, 5.8, MAT.BRONZE_LOUVER, 0.12);
+  }
+  // Helipad landing deck on east-front half of roof
+  m.addCylinder(3.8, 22.92, 1.2, 2.85, 0.12, 32, MAT.HELIPAD);
+  // Helipad perimeter aviation beacons (8 glowing amber nodes)
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    m.addBox(3.8 + Math.cos(a) * 2.95, 23.04, 1.2 + Math.sin(a) * 2.95, 0.18, 0.12, 0.18, MAT.EMISSIVE_WARM);
+  }
+
+  // 9. Distant City Skyline Silhouettes across the bay for atmospheric depth
+  const skyline = [
+    [-75, 12, -85, 10, 24, 10], [-58, 18, -90, 12, 36, 11], [-42, 10, -82, 9, 20, 9],
+    [-25, 22, -95, 14, 44, 12], [35, 16, -88, 11, 32, 10], [52, 26, -96, 13, 52, 12],
+    [70, 14, -85, 11, 28, 11], [86, 19, -92, 12, 38, 10], [-88, 15, -55, 10, 30, 10],
+    [88, 13, -45, 10, 26, 10],
+  ];
+  for (const [x, y, z, sx, sy, sz] of skyline) {
+    m.addBox(x, y, z, sx, sy, sz, MAT.CITY_SILHOUETTE, 0, 0.1);
+  }
+
+  return m;
+}
+
+// 6 Architectural Landmarks with exact 3D coordinates matching the mesh above
+const LANDMARKS = [
+  {
+    id: 'cantilever-terrace',
+    title: 'Cantilevered Sky Terrace',
+    category: 'Structural Engineering',
+    badge: '01',
+    worldPos: [8.8, 8.2, 8.6],
+    summary: 'Post-tensioned 12.6m concrete cantilever suspended directly above the waterfront reflection pool, finished with a warm cedar-slat soffit.',
+    metrics: [
+      { label: 'Cantilever Span', value: '12.6 m' },
+      { label: 'Deck Elevation', value: '+7.6 m' },
+      { label: 'Capacity', value: '140 Guests' },
+    ],
+    actions: [
+      { id: 'focus', label: 'Lock Camera Here' },
+      { id: 'blueprint', label: 'Inspect Cantilever Load' },
+      { id: 'lighting', label: 'Preview Dusk Ambiance' },
+    ],
+    blueprintNote: 'Dual tapered steel plate girders embedded in the core slab carry a 42 kN/m live terrace load with < 6mm tip deflection.',
+  },
+  {
+    id: 'infinity-pool',
+    title: 'Waterfront Infinity Pool',
+    category: 'Landscape & Water',
+    badge: '02',
+    worldPos: [6.8, 1.25, 11.0],
+    summary: 'Zero-edge reflection basin calibrated to mirror the tower facade and golden-hour sky, lined with recessed cyan perimeter optics.',
+    metrics: [
+      { label: 'Water Surface', value: '60 m²' },
+      { label: 'Edge Drop', value: '360° Weir' },
+      { label: 'Filtration', value: 'UV-Ozone' },
+    ],
+    actions: [
+      { id: 'focus', label: 'Lock Camera Here' },
+      { id: 'blueprint', label: 'View Hydraulic Spec' },
+      { id: 'lighting', label: 'Toggle Pool Optics' },
+    ],
+    blueprintNote: 'A concealed 180mm granite surge trough maintains mirror-still surface tension even in 20kt coastal crosswinds.',
+  },
+  {
+    id: 'glass-atrium',
+    title: 'Double-Height Glass Atrium',
+    category: 'Arrival Experience',
+    badge: '03',
+    worldPos: [-2.2, 3.2, 6.3],
+    summary: '4.3-meter structural low-iron glass curtain wall opening onto the boardwalk promenade with warm indirect ceiling coves.',
+    metrics: [
+      { label: 'Clear Span', value: '4.3 m' },
+      { label: 'Glazing', value: 'Triple Low-E' },
+      { label: 'SHGC Rating', value: '0.24' },
+    ],
+    actions: [
+      { id: 'focus', label: 'Lock Camera Here' },
+      { id: 'blueprint', label: 'Inspect Glazing Section' },
+      { id: 'tour', label: 'Schedule Private Tour' },
+    ],
+    blueprintNote: 'Point-supported 38mm laminated acoustic glass panels eliminate heavy mullions along the bayfront arrival axis.',
+  },
+  {
+    id: 'solar-louvers',
+    title: 'Kinetic Bronze Louver Facade',
+    category: 'Passive Sustainability',
+    badge: '04',
+    worldPos: [6.8, 15.6, 3.4],
+    summary: 'Anodized champagne-bronze vertical fins angled at 20° to cut afternoon solar heat gain by 62% while preserving panoramic bay views.',
+    metrics: [
+      { label: 'Heat Reduction', value: '62%' },
+      { label: 'Fin Pitch', value: '900 mm' },
+      { label: 'Finish', value: 'PVD Bronze' },
+    ],
+    actions: [
+      { id: 'focus', label: 'Lock Camera Here' },
+      { id: 'blueprint', label: 'Solar Gain Analysis' },
+      { id: 'lighting', label: 'Simulate Sun Angle' },
+    ],
+    blueprintNote: 'Extruded 6063-T6 aluminum airfoil blades track diurnal azimuth curves without obstructing outward horizon sightlines.',
+  },
+  {
+    id: 'skybridge',
+    title: 'Diagonal Glass Skybridge',
+    category: 'Circulation Spine',
+    badge: '05',
+    worldPos: [-5.8, 10.9, 1.4],
+    summary: 'Enclosed inclined sky-link spanning 3.2 meters vertically between the West Gallery Wing and Level 5 of the main tower.',
+    metrics: [
+      { label: 'Inclination', value: '32° Rise' },
+      { label: 'Clear Width', value: '2.8 m' },
+      { label: 'Span Structure', value: 'Vierendeel' },
+    ],
+    actions: [
+      { id: 'focus', label: 'Lock Camera Here' },
+      { id: 'blueprint', label: 'Structural Truss Detail' },
+    ],
+    blueprintNote: 'Concealed steel Vierendeel side frames turn the glazed enclosure itself into a self-supporting diagonal bridge.',
+  },
+  {
+    id: 'rooftop-helipad',
+    title: 'Sky Observatory & Helipad',
+    category: 'Crown & Aviation',
+    badge: '06',
+    worldPos: [3.8, 23.4, 1.2],
+    summary: 'Acoustic-damped rooftop helipad paired with a floating photovoltaic louver canopy and panoramic penthouse observatory.',
+    metrics: [
+      { label: 'Crown Height', value: '25.4 m' },
+      { label: 'Solar Output', value: '48 kWp' },
+      { label: 'Pad Rating', value: '5.5 Ton' },
+    ],
+    actions: [
+      { id: 'focus', label: 'Lock Camera Here' },
+      { id: 'blueprint', label: 'Aviation & Solar Spec' },
+      { id: 'tour', label: 'Book Rooftop Briefing' },
+    ],
+    blueprintNote: 'Elastomeric vibration isolators decouple the aluminum helideck from the penthouse observatory lounge directly adjacent.',
+  },
+];
+
+// --- WebGL2 Setup ---
+const canvas = document.createElement('canvas');
+canvas.width = SS_WIDTH;
+canvas.height = SS_HEIGHT;
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: true });
+if (!gl) throw new Error('WebGL2 unavailable');
+
+// Supersampled FBO + Resolve FBO
+const outCanvas = document.createElement('canvas');
+outCanvas.width = WIDTH;
+outCanvas.height = HEIGHT;
+const outCtx = outCanvas.getContext('2d');
+
+const vsSource = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNorm;
+layout(location=2) in vec2 aUv;
+layout(location=3) in float aMat;
+
+uniform mat4 uViewProj;
+out vec3 vWorldPos;
+out vec3 vNorm;
+out vec2 vUv;
+out float vMat;
+
+void main() {
+  vWorldPos = aPos;
+  vNorm = aNorm;
+  vUv = aUv;
+  vMat = aMat;
+  gl_Position = uViewProj * vec4(aPos, 1.0);
+}`;
+
+const fsSource = `#version 300 es
+precision highp float;
+
+in vec3 vWorldPos;
+in vec3 vNorm;
+in vec2 vUv;
+in float vMat;
+
+uniform vec3 uCamPos;
+uniform vec3 uSunDir;
+uniform float uTime;
+
+out vec4 fragColor;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float noise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
+}
+
+vec3 sampleSky(vec3 dir, vec3 sunDir) {
+  float h = clamp(dir.y, -0.2, 1.0);
+  vec3 zenith = vec3(0.04, 0.08, 0.18);
+  vec3 mid = vec3(0.18, 0.27, 0.44);
+  vec3 horizon = vec3(0.92, 0.52, 0.30);
+  vec3 col = mix(horizon, mid, smoothstep(0.0, 0.26, max(h, 0.0)));
+  col = mix(col, zenith, smoothstep(0.18, 0.82, max(h, 0.0)));
+  float sunAmt = max(dot(dir, sunDir), 0.0);
+  col += vec3(1.0, 0.65, 0.32) * pow(sunAmt, 12.0) * 0.55;
+  col += vec3(1.0, 0.90, 0.72) * pow(sunAmt, 260.0) * 1.6;
+  // Subtle wispy clouds
+  if (dir.y > 0.04) {
+    vec2 cuv = dir.xz / (dir.y + 0.18) * 1.3;
+    float c = noise(cuv * 1.6 + vec2(uTime * 0.015, 0.0)) * 0.6 + noise(cuv * 3.4) * 0.4;
+    float cloudMask = smoothstep(0.55, 0.85, c) * smoothstep(0.04, 0.28, dir.y) * 0.35;
+    vec3 cloudCol = mix(vec3(0.96, 0.70, 0.52), vec3(1.0, 0.88, 0.72), pow(sunAmt, 3.0));
+    col = mix(col, cloudCol, cloudMask);
+  }
+  return col;
+}
+
+void main() {
+  vec3 N = normalize(vNorm);
+  vec3 V = normalize(uCamPos - vWorldPos);
+  vec3 L = normalize(uSunDir);
+  int mat = int(vMat + 0.5);
+
+  float ndotl = max(dot(N, L), 0.0);
+  float backLight = max(dot(N, normalize(vec3(-L.x, 0.3, -L.z))), 0.0);
+  vec3 H = normalize(L + V);
+  float ndoth = max(dot(N, H), 0.0);
+
+  vec3 sunCol = vec3(1.05, 0.76, 0.48) * 1.35;
+  vec3 skyAmb = vec3(0.18, 0.26, 0.40) * (0.50 + 0.50 * N.y);
+  // Subtle architectural contact AO near ground and terrace under-soffits
+  float ao = mix(0.60, 1.0, smoothstep(0.0, 2.4, vWorldPos.y));
+  if (N.y < -0.5) ao *= 0.65;
+
+  vec3 baseCol = vec3(0.8);
+  vec3 emissive = vec3(0.0);
+  float specPow = 32.0;
+  float specStrength = 0.25;
+  float fresnelAmt = 0.0;
+
+  if (mat == 0) { // Architectural Concrete
+    float grain = noise(vWorldPos.xz * 2.5 + vWorldPos.y * 1.7) * 0.05 - 0.025;
+    baseCol = vec3(0.80, 0.78, 0.75) + grain;
+    specPow = 16.0; specStrength = 0.08;
+  } else if (mat == 1) { // Dark Anodized Metal
+    baseCol = vec3(0.08, 0.10, 0.13);
+    specPow = 64.0; specStrength = 0.55;
+    fresnelAmt = 0.25;
+  } else if (mat == 2) { // Curtain-wall Glass with Fine Mullions & Warm Interiors
+    vec2 cell = fract(vUv * vec2(2.8, 2.4));
+    vec2 cellId = floor(vUv * vec2(2.8, 2.4));
+    float mullion = step(cell.x, 0.06) + step(cell.y, 0.07);
+    if (mullion > 0.5) {
+      baseCol = vec3(0.09, 0.11, 0.14);
+      specPow = 48.0; specStrength = 0.45;
+    } else {
+      float roomRand = hash21(cellId + floor(vWorldPos.xz * 0.35));
+      float warmGlow = smoothstep(0.40, 0.94, roomRand) * (0.4 + 0.6 * (1.0 - cell.y * 0.35));
+      vec3 interior = mix(vec3(0.03, 0.06, 0.11), vec3(1.0, 0.66, 0.30), warmGlow);
+      baseCol = interior * 0.50;
+      emissive = vec3(1.0, 0.70, 0.35) * warmGlow * 0.62;
+      specPow = 150.0; specStrength = 1.35;
+      fresnelAmt = 0.80;
+    }
+  } else if (mat == 3) { // Warm Cedar Timber
+    float plank = sin(vWorldPos.x * 12.0 + vWorldPos.z * 12.0) * 0.03;
+    baseCol = vec3(0.56, 0.34, 0.20) + plank;
+    specPow = 24.0; specStrength = 0.15;
+  } else if (mat == 4) { // Champagne Bronze Louvers
+    baseCol = vec3(0.68, 0.52, 0.36);
+    specPow = 90.0; specStrength = 0.95;
+    fresnelAmt = 0.38;
+  } else if (mat == 5) { // Infinity Pool Water
+    float r1 = noise(vWorldPos.xz * 2.2 + vec2(uTime * 0.6, uTime * 0.3));
+    float r2 = noise(vWorldPos.xz * 4.5 - vec2(uTime * 0.4, uTime * 0.5));
+    N = normalize(vec3((r1 - 0.5) * 0.08, 1.0, (r2 - 0.5) * 0.08));
+    baseCol = vec3(0.04, 0.22, 0.28);
+    specPow = 180.0; specStrength = 1.4;
+    fresnelAmt = 0.85;
+  } else if (mat == 6) { // Emissive Warm
+    baseCol = vec3(1.0, 0.80, 0.48);
+    emissive = vec3(1.0, 0.76, 0.42) * 1.45;
+  } else if (mat == 7) { // Emissive Cyan
+    baseCol = vec3(0.25, 0.88, 1.0);
+    emissive = vec3(0.20, 0.85, 1.0) * 1.35;
+  } else if (mat == 8) { // Architectural Greenery
+    float leaf = noise(vWorldPos.xz * 7.0 + vWorldPos.y * 5.0);
+    baseCol = mix(vec3(0.14, 0.28, 0.14), vec3(0.26, 0.42, 0.18), leaf);
+    specPow = 12.0; specStrength = 0.08;
+  } else if (mat == 9) { // Helipad Deck with H + Ring
+    vec2 p = vWorldPos.xz - vec2(3.8, 1.2);
+    float dist = length(p);
+    float ring = smoothstep(2.25, 2.30, dist) * (1.0 - smoothstep(2.45, 2.50, dist));
+    float hBar1 = step(abs(p.x + 0.55), 0.14) * step(abs(p.y), 0.95);
+    float hBar2 = step(abs(p.x - 0.55), 0.14) * step(abs(p.y), 0.95);
+    float hCross = step(abs(p.x), 0.55) * step(abs(p.y), 0.14);
+    float mark = clamp(ring + hBar1 + hBar2 + hCross, 0.0, 1.0);
+    baseCol = mix(vec3(0.18, 0.20, 0.23), vec3(0.95, 0.76, 0.30), mark);
+    emissive = vec3(0.95, 0.72, 0.25) * mark * 0.35;
+    specPow = 32.0; specStrength = 0.2;
+  } else if (mat == 10) { // Distant City Silhouettes
+    vec2 win = fract(vWorldPos.xy * vec2(0.55, 0.75));
+    float lit = step(0.35, hash21(floor(vWorldPos.xy * vec2(0.55, 0.75)))) * step(0.35, win.x) * step(0.4, win.y);
+    baseCol = vec3(0.14, 0.17, 0.24);
+    emissive = vec3(1.0, 0.76, 0.45) * lit * 0.22;
+  }
+
+  vec3 lit = baseCol * (skyAmb * ao + sunCol * ndotl + vec3(0.24, 0.30, 0.40) * backLight * 0.35);
+  lit += sunCol * pow(ndoth, specPow) * specStrength;
+
+  if (fresnelAmt > 0.01) {
+    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
+    vec3 R = reflect(-V, N);
+    vec3 reflCol = sampleSky(R, L);
+    lit = mix(lit, reflCol, clamp(fresnel * fresnelAmt + 0.08 * fresnelAmt, 0.0, 0.92));
+  }
+
+  lit += emissive;
+
+  // Aerial atmospheric haze
+  float dist = length(uCamPos - vWorldPos);
+  float fog = 1.0 - exp(-dist * 0.0042);
+  vec3 fogCol = sampleSky(normalize(vWorldPos - uCamPos), L);
+  vec3 col = mix(lit, fogCol, clamp(fog, 0.0, 0.92));
+
+  // ACES-like filmic tone mapping & gamma
+  col = col / (col + vec3(0.85));
+  col = pow(max(col, 0.0), vec3(1.0 / 2.2));
+  fragColor = vec4(col, 1.0);
+}`;
+
+// Fullscreen Sky + Ocean background shader
+const bgVsSource = `#version 300 es
+precision highp float;
+const vec2 POS[3] = vec2[](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
+out vec2 vNdc;
+void main() {
+  vNdc = POS[gl_VertexID];
+  gl_Position = vec4(vNdc, 0.9999, 1.0);
+}`;
+
+const bgFsSource = `#version 300 es
+precision highp float;
+in vec2 vNdc;
+uniform mat4 uInvViewProj;
+uniform vec3 uCamPos;
+uniform vec3 uSunDir;
+uniform float uTime;
+out vec4 fragColor;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float noise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
+}
+vec3 sampleSky(vec3 dir, vec3 sunDir) {
+  float h = clamp(dir.y, -0.2, 1.0);
+  vec3 zenith = vec3(0.04, 0.08, 0.18);
+  vec3 mid = vec3(0.18, 0.27, 0.44);
+  vec3 horizon = vec3(0.92, 0.52, 0.30);
+  vec3 col = mix(horizon, mid, smoothstep(0.0, 0.26, max(h, 0.0)));
+  col = mix(col, zenith, smoothstep(0.18, 0.82, max(h, 0.0)));
+  float sunAmt = max(dot(dir, sunDir), 0.0);
+  col += vec3(1.0, 0.65, 0.32) * pow(sunAmt, 12.0) * 0.55;
+  col += vec3(1.0, 0.90, 0.72) * pow(sunAmt, 260.0) * 1.6;
+  if (dir.y > 0.04) {
+    vec2 cuv = dir.xz / (dir.y + 0.18) * 1.3;
+    float c = noise(cuv * 1.6 + vec2(uTime * 0.015, 0.0)) * 0.6 + noise(cuv * 3.4) * 0.4;
+    float cloudMask = smoothstep(0.55, 0.85, c) * smoothstep(0.04, 0.28, dir.y) * 0.35;
+    vec3 cloudCol = mix(vec3(0.96, 0.70, 0.52), vec3(1.0, 0.88, 0.72), pow(sunAmt, 3.0));
+    col = mix(col, cloudCol, cloudMask);
+  }
+  return col;
+}
+
+void main() {
+  vec4 p0 = uInvViewProj * vec4(vNdc, -1.0, 1.0);
+  vec4 p1 = uInvViewProj * vec4(vNdc,  1.0, 1.0);
+  vec3 w0 = p0.xyz / p0.w;
+  vec3 w1 = p1.xyz / p1.w;
+  vec3 rd = normalize(w1 - w0);
+  vec3 L = normalize(uSunDir);
+
+  vec3 col;
+  if (rd.y < 0.0) {
+    // Intersect y = 0 bay water plane
+    float tHit = -uCamPos.y / min(rd.y, -0.0005);
+    vec3 hitPos = uCamPos + rd * tHit;
+    float w1n = noise(hitPos.xz * 0.38 + vec2(uTime * 0.45, uTime * 0.2));
+    float w2n = noise(hitPos.xz * 0.95 - vec2(uTime * 0.3, uTime * 0.5));
+    vec3 wn = normalize(vec3((w1n - 0.5) * 0.09, 1.0, (w2n - 0.5) * 0.09));
+    vec3 refl = reflect(rd, wn);
+    refl.y = abs(refl.y);
+    float fresnel = pow(1.0 - max(dot(wn, -rd), 0.0), 4.0);
+    vec3 deepWater = vec3(0.03, 0.08, 0.14);
+    vec3 skyRefl = sampleSky(refl, L);
+    col = mix(deepWater, skyRefl, clamp(0.22 + fresnel * 0.78, 0.0, 0.96));
+    // Sun glitter path on water
+    float spec = pow(max(dot(refl, L), 0.0), 160.0) * 1.8;
+    col += vec3(1.0, 0.80, 0.52) * spec;
+    // Distance horizon blend
+    float fog = 1.0 - exp(-tHit * 0.0042);
+    col = mix(col, sampleSky(vec3(rd.x, 0.01, rd.z), L), clamp(fog, 0.0, 1.0));
+  } else {
+    col = sampleSky(rd, L);
+  }
+
+  col = col / (col + vec3(0.85));
+  col = pow(max(col, 0.0), vec3(1.0 / 2.2));
+  fragColor = vec4(col, 1.0);
+}`;
+
+function compile(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+    throw new Error(gl.getShaderInfoLog(s));
+  }
+  return s;
+}
+
+function link(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    throw new Error(gl.getProgramInfoLog(p));
+  }
+  return p;
+}
+
+const bgProg = link(bgVsSource, bgFsSource);
+const meshProg = link(vsSource, fsSource);
+
+const mesh = buildSolsticePavilion();
+const vao = gl.createVertexArray();
+gl.bindVertexArray(vao);
+
+const vbo = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(mesh.verts), gl.STATIC_DRAW);
+
+const ibo = gl.createBuffer();
+gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(mesh.indices), gl.STATIC_DRAW);
+
+const stride = 9 * 4;
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
+gl.enableVertexAttribArray(1);
+gl.vertexAttribPointer(1, 3, gl.FLOAT, false, stride, 3 * 4);
+gl.enableVertexAttribArray(2);
+gl.vertexAttribPointer(2, 2, gl.FLOAT, false, stride, 6 * 4);
+gl.enableVertexAttribArray(3);
+gl.vertexAttribPointer(3, 1, gl.FLOAT, false, stride, 8 * 4);
+
+const bgVao = gl.createVertexArray();
+
+function mat4Invert(m) {
+  const inv = new Float32Array(16);
+  inv[0] = m[5]*m[10]*m[15] - m[5]*m[11]*m[14] - m[9]*m[6]*m[15] + m[9]*m[7]*m[14] + m[13]*m[6]*m[11] - m[13]*m[7]*m[10];
+  inv[4] = -m[4]*m[10]*m[15] + m[4]*m[11]*m[14] + m[8]*m[6]*m[15] - m[8]*m[7]*m[14] - m[12]*m[6]*m[11] + m[12]*m[7]*m[10];
+  inv[8] = m[4]*m[9]*m[15] - m[4]*m[11]*m[13] - m[8]*m[5]*m[15] + m[8]*m[7]*m[13] + m[12]*m[5]*m[11] - m[12]*m[7]*m[9];
+  inv[12] = -m[4]*m[9]*m[14] + m[4]*m[10]*m[13] + m[8]*m[5]*m[14] - m[8]*m[6]*m[13] - m[12]*m[5]*m[10] + m[12]*m[6]*m[9];
+  inv[1] = -m[1]*m[10]*m[15] + m[1]*m[11]*m[14] + m[9]*m[2]*m[15] - m[9]*m[3]*m[14] - m[13]*m[2]*m[11] + m[13]*m[3]*m[10];
+  inv[5] = m[0]*m[10]*m[15] - m[0]*m[11]*m[14] - m[8]*m[2]*m[15] + m[8]*m[3]*m[14] + m[12]*m[2]*m[11] - m[12]*m[3]*m[10];
+  inv[9] = -m[0]*m[9]*m[15] + m[0]*m[11]*m[13] + m[8]*m[1]*m[15] - m[8]*m[3]*m[13] - m[12]*m[1]*m[11] + m[12]*m[3]*m[9];
+  inv[13] = m[0]*m[9]*m[14] - m[0]*m[10]*m[13] - m[8]*m[1]*m[14] + m[8]*m[2]*m[13] + m[12]*m[1]*m[10] - m[12]*m[2]*m[9];
+  inv[2] = m[1]*m[6]*m[15] - m[1]*m[7]*m[14] - m[5]*m[2]*m[15] + m[5]*m[3]*m[14] + m[13]*m[2]*m[7] - m[13]*m[3]*m[6];
+  inv[6] = -m[0]*m[6]*m[15] + m[0]*m[7]*m[14] + m[4]*m[2]*m[15] - m[4]*m[3]*m[14] - m[12]*m[2]*m[7] + m[12]*m[3]*m[6];
+  inv[10] = m[0]*m[5]*m[15] - m[0]*m[7]*m[13] - m[4]*m[1]*m[15] + m[4]*m[3]*m[13] + m[12]*m[1]*m[7] - m[12]*m[3]*m[5];
+  inv[14] = -m[0]*m[5]*m[14] + m[0]*m[6]*m[13] + m[4]*m[1]*m[14] - m[4]*m[2]*m[13] - m[12]*m[1]*m[6] + m[12]*m[2]*m[5];
+  inv[3] = -m[1]*m[6]*m[11] + m[1]*m[7]*m[10] + m[5]*m[2]*m[11] - m[5]*m[3]*m[10] - m[9]*m[2]*m[7] + m[9]*m[3]*m[6];
+  inv[7] = m[0]*m[6]*m[11] - m[0]*m[7]*m[10] - m[4]*m[2]*m[11] + m[4]*m[3]*m[10] + m[8]*m[2]*m[7] - m[8]*m[3]*m[6];
+  inv[11] = -m[0]*m[5]*m[11] + m[0]*m[7]*m[9] + m[4]*m[1]*m[11] - m[4]*m[3]*m[9] - m[8]*m[1]*m[7] + m[8]*m[3]*m[5];
+  inv[15] = m[0]*m[5]*m[10] - m[0]*m[6]*m[9] - m[4]*m[1]*m[10] + m[4]*m[2]*m[9] + m[8]*m[1]*m[6] - m[8]*m[2]*m[5];
+  let det = m[0]*inv[0] + m[1]*inv[4] + m[2]*inv[8] + m[3]*inv[12];
+  det = 1.0 / det;
+  for (let i = 0; i < 16; i++) inv[i] *= det;
+  return inv;
+}
+
+const proj = mat4Perspective((42 * Math.PI) / 180, WIDTH / HEIGHT, 0.5, 450);
+const sunDir = v3.norm([0.74, 0.26, 0.62]);
+
+// --- Encode MP4 + Compute Hotspot Tracks ---
+(async () => {
+  const encodedSamples = [];
+  let avcC = null;
+
+  const encoder = new VideoEncoder({
+    output: (chunk, meta) => {
+      if (meta?.decoderConfig?.description && !avcC) {
+        avcC = new Uint8Array(meta.decoderConfig.description);
+      }
+      const data = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(data);
+      encodedSamples.push({ data, isKey: chunk.type === 'key' });
+    },
+    error: (e) => { throw e; }
+  });
+
+  encoder.configure({
+    codec: 'avc1.4d002a',
+    width: WIDTH,
+    height: HEIGHT,
+    bitrate: 4_200_000,
+    framerate: FPS,
+    avc: { format: 'avc' },
+  });
+
+  // Track keyframes per landmark (every 4 frames -> 90 keyframes)
+  const tracks = LANDMARKS.map(() => []);
+  const previewFrames = {};
+
+  gl.viewport(0, 0, SS_WIDTH, SS_HEIGHT);
+  gl.enable(gl.DEPTH_TEST);
+
+  for (let f = 0; f < TOTAL_FRAMES; f++) {
+    const progress = f / (TOTAL_FRAMES - 1);
+    const timeSec = f / FPS;
+    const eye = catmullRom(CAM_EYE_PATH, progress);
+    const target = catmullRom(CAM_TARGET_PATH, progress);
+    const view = mat4LookAt(eye, target, [0, 1, 0]);
+    const vp = mat4Mul(proj, view);
+    const invVp = mat4Invert(vp);
+
+    // Draw background sky + bay
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.depthMask(false);
+    gl.useProgram(bgProg);
+    gl.bindVertexArray(bgVao);
+    gl.uniformMatrix4fv(gl.getUniformLocation(bgProg, 'uInvViewProj'), false, invVp);
+    gl.uniform3fv(gl.getUniformLocation(bgProg, 'uCamPos'), eye);
+    gl.uniform3fv(gl.getUniformLocation(bgProg, 'uSunDir'), sunDir);
+    gl.uniform1f(gl.getUniformLocation(bgProg, 'uTime'), timeSec);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    // Draw architectural mesh
+    gl.depthMask(true);
+    gl.useProgram(meshProg);
+    gl.bindVertexArray(vao);
+    gl.uniformMatrix4fv(gl.getUniformLocation(meshProg, 'uViewProj'), false, vp);
+    gl.uniform3fv(gl.getUniformLocation(meshProg, 'uCamPos'), eye);
+    gl.uniform3fv(gl.getUniformLocation(meshProg, 'uSunDir'), sunDir);
+    gl.uniform1f(gl.getUniformLocation(meshProg, 'uTime'), timeSec);
+    gl.drawElements(gl.TRIANGLES, mesh.indices.length, gl.UNSIGNED_INT, 0);
+    gl.finish();
+
+    // Supersampled downsample to 1280x720
+    outCtx.imageSmoothingEnabled = true;
+    outCtx.imageSmoothingQuality = 'high';
+    outCtx.drawImage(canvas, 0, 0, WIDTH, HEIGHT);
+
+    if (f === 0 || f === 120 || f === 240 || f === 350) {
+      previewFrames[`frame_${f}`] = outCanvas.toDataURL('image/png');
+    }
+
+    // Encode frame (keyframe every 3 frames so scroll scrubbing is ultra-snappy!)
+    const vf = new VideoFrame(outCanvas, { timestamp: Math.round((f * 1_000_000) / FPS) });
+    encoder.encode(vf, { keyFrame: f % 3 === 0 });
+    vf.close();
+
+    // Sample hotspot 2D tracks every 4 frames + last frame
+    if (f % 4 === 0 || f === TOTAL_FRAMES - 1) {
+      for (let i = 0; i < LANDMARKS.length; i++) {
+        const lm = LANDMARKS[i];
+        const pt = projectPoint(vp, lm.worldPos);
+        // Hide rooftop helipad until drone climbs near roof elevation so it doesn't project through facade
+        const occluded = lm.id === 'rooftop-helipad' && eye[1] < 20.5;
+        if (!occluded && pt && pt.x >= 0.04 && pt.x <= 0.96 && pt.y >= 0.06 && pt.y <= 0.92) {
+          tracks[i].push({ t: +timeSec.toFixed(3), x: pt.x, y: pt.y, visible: true });
+        } else {
+          tracks[i].push({ t: +timeSec.toFixed(3), x: pt ? pt.x : 0.5, y: pt ? pt.y : 0.5, visible: false });
+        }
+      }
+    }
+  }
+
+  await encoder.flush();
+  encoder.close();
+
+  const mp4Bytes = muxH264ToMp4({
+    width: WIDTH,
+    height: HEIGHT,
+    timescale: 30000,
+    frameDuration: 1000,
+    avcC,
+    samples: encodedSamples,
+  });
+
+  const hotspotsPayload = {
+    title: 'SOLSTICE PAVILION',
+    subtitle: 'Waterfront Architectural Monograph',
+    duration: DURATION_SEC,
+    width: WIDTH,
+    height: HEIGHT,
+    chapters: [
+      { label: '01 · Coastal Approach', t: 0.0 },
+      { label: '02 · Sky Terrace & Pool', t: 3.6 },
+      { label: '03 · Louvers & Skybridge', t: 7.0 },
+      { label: '04 · Helipad & Crown', t: 10.6 },
+    ],
+    hotspots: LANDMARKS.map((lm, idx) => ({
+      id: lm.id,
+      badge: lm.badge,
+      title: lm.title,
+      category: lm.category,
+      summary: lm.summary,
+      blueprintNote: lm.blueprintNote,
+      metrics: lm.metrics,
+      actions: lm.actions,
+      keyframes: tracks[idx],
+    })),
+  };
+
+  await fetch('/upload-mp4', {
+    method: 'POST',
+    headers: { 'content-type': 'application/octet-stream' },
+    body: mp4Bytes,
+  });
+
+  await fetch('/upload-meta', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ hotspots: hotspotsPayload, previews: previewFrames }),
+  });
+})();
+</script>
+</body>
+</html>

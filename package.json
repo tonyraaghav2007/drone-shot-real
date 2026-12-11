@@ -1,0 +1,10 @@
+{
+  "name": "drone-shot-real",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Interactive scroll-scrubbed FPV drone tour MP4 website with tracked clickable architectural hotspots and Pin Studio.",
+  "scripts": {
+    "start": "node server.mjs"
+  }
+}

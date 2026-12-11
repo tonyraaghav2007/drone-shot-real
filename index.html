@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VILLA SARDEGNA — Interactive FPV Scroll Drone Tour</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Fixed Full-Viewport Video Stage -->
+  <div id="stage" class="stage" aria-label="Interactive drone architectural video">
+    <video
+      id="droneVideo"
+      class="drone-video"
+      src="./assets/drone-tour.mp4"
+      preload="auto"
+      muted
+      playsinline
+      disablepictureinpicture
+    ></video>
+
+    <!-- Atmospheric / Blueprint FX Layer -->
+    <div id="fxOverlay" class="fx-overlay" aria-hidden="true"></div>
+
+    <!-- Pixel-locked Hotspot Overlay (coordinates mapped to video cover box) -->
+    <div id="hotspotLayer" class="hotspot-layer" aria-label="Interactive building elements"></div>
+
+    <!-- Loading Overlay -->
+    <div id="loader" class="loader">
+      <div class="loader-ring"></div>
+      <p class="loader-text">Buffering Aerial MP4 Footage…</p>
+    </div>
+  </div>
+
+  <!-- Minimal Floating Top HUD -->
+  <header class="hud-top">
+    <div class="brand-cluster">
+      <span class="brand-dot"></span>
+      <div>
+        <h1 id="projectTitle" class="brand-title">VILLA SARDEGNA</h1>
+        <p id="telemetryReadout" class="brand-sub">01 · VILLA &amp; POOL APPROACH · 00.00s / 67.50s</p>
+      </div>
+    </div>
+
+    <div class="hud-actions">
+      <div class="mode-pills" role="group" aria-label="Atmosphere visual mode">
+        <button class="pill-btn is-active" data-fx="golden" title="Original golden-hour render">Golden Hour</button>
+        <button class="pill-btn" data-fx="twilight" title="Cool twilight architectural contrast">Twilight</button>
+        <button class="pill-btn" data-fx="blueprint" title="Blueprint CAD edge filter">Blueprint</button>
+      </div>
+      <button id="toggleGlideBtn" class="hud-btn" type="button" aria-pressed="false" title="Smoothly auto-scroll through the drone tour">
+        <span class="btn-icon">▶</span> Auto-Glide
+      </button>
+      <button id="toggleHotspotsBtn" class="hud-btn is-active" type="button" aria-pressed="true">
+        <span class="btn-icon">◎</span> Pins On
+      </button>
+      <button id="toggleStudioBtn" class="hud-btn" type="button" aria-expanded="false">
+        <span class="btn-icon">⊞</span> Custom MP4 / Studio
+      </button>
+    </div>
+  </header>
+
+  <!-- Right-Edge Flight Chapter Rail -->
+  <nav class="chapter-rail" aria-label="Flight sequence chapters">
+    <div class="rail-track">
+      <div id="railFill" class="rail-fill"></div>
+    </div>
+    <ul id="chapterList" class="chapter-list"></ul>
+  </nav>
+
+  <!-- Scroll Cue (auto-hides once scrolling begins) -->
+  <div id="scrollCue" class="scroll-cue">
+    <div class="mouse-icon"><span class="mouse-wheel"></span></div>
+    <span>Scroll to fly drone · Click markers to inspect</span>
+  </div>
+
+  <!-- Reactive Landmark Inspector Drawer -->
+  <aside id="inspector" class="inspector" aria-hidden="true">
+    <button id="closeInspectorBtn" class="close-btn" type="button" aria-label="Close inspector">✕</button>
+    <div id="inspectorCategory" class="inspector-category">Structural Engineering</div>
+    <h2 id="inspectorTitle" class="inspector-title">Cantilevered Sky Terrace</h2>
+    <p id="inspectorSummary" class="inspector-summary"></p>
+
+    <div id="inspectorMetrics" class="inspector-metrics"></div>
+
+    <div id="inspectorExtra" class="inspector-extra hidden"></div>
+
+    <div class="inspector-section-label">Interactive Options</div>
+    <div id="inspectorActions" class="inspector-actions"></div>
+  </aside>
+
+  <!-- Custom MP4 & Hotspot Keyframe Studio Panel -->
+  <aside id="studioPanel" class="studio-panel" aria-hidden="true">
+    <div class="studio-header">
+      <div>
+        <div class="inspector-category">Interactive Pin Studio</div>
+        <h2 class="studio-title">Load Any MP4 &amp; Track Pins</h2>
+      </div>
+      <button id="closeStudioBtn" class="close-btn" type="button" aria-label="Close studio">✕</button>
+    </div>
+
+    <label id="dropZone" class="drop-zone">
+      <input id="videoFileInput" type="file" accept="video/mp4,video/webm,video/*" hidden />
+      <strong>Drop your own drone .MP4 here</strong>
+      <span>or click to choose a local video file</span>
+    </label>
+
+    <div class="studio-controls">
+      <label class="studio-label">
+        Target Hotspot
+        <select id="studioTargetSelect" class="studio-select"></select>
+      </label>
+
+      <div class="studio-btn-row">
+        <button id="addPinModeBtn" class="action-btn primary" type="button">
+          + Pin Keyframe on Video
+        </button>
+        <button id="newHotspotBtn" class="action-btn" type="button">
+          + New Element
+        </button>
+      </div>
+
+      <p id="studioHint" class="studio-hint">
+        Scroll to any moment in the video, enable <strong>Pin Keyframe</strong>, then click directly on the building element to lock a tracked coordinate at that timestamp.
+      </p>
+
+      <div class="studio-btn-row">
+        <button id="exportJsonBtn" class="action-btn" type="button">Export hotspots.json</button>
+        <button id="resetDemoBtn" class="action-btn" type="button">Reset Default Demo</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Scroll Runway driving video playback -->
+  <main id="scrollRunway" class="scroll-runway" aria-hidden="true"></main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

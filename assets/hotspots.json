@@ -1,0 +1,235 @@
+{
+  "title": "VILLA SARDEGNA",
+  "subtitle": "FPV Drone Real Estate Tour",
+  "videoSrc": "./assets/drone-tour.mp4",
+  "duration": 67.5,
+  "width": 1280,
+  "height": 720,
+  "chapters": [
+    { "label": "01 · Villa & Pool Approach", "t": 0.0 },
+    { "label": "02 · Pergola & Living Room", "t": 10.0 },
+    { "label": "03 · Kitchen & Master Suite", "t": 20.0 },
+    { "label": "04 · Sunken Stone Courtyard", "t": 39.0 },
+    { "label": "05 · Lower Guest Residence", "t": 45.5 },
+    { "label": "06 · Aerial Estate Pullback", "t": 62.5 }
+  ],
+  "hotspots": [
+    {
+      "id": "infinity-pool",
+      "badge": "01",
+      "title": "Terraced Swimming Pool",
+      "category": "Outdoor Living",
+      "summary": "Elevated hillside swimming pool bordered by manicured turf, stone coping, and panoramic Mediterranean valley views.",
+      "blueprintNote": "Equipped with an integrated thermal cover track, perimeter stone sunbathing deck, and Corten-steel upper retaining wall.",
+      "metrics": [
+        { "label": "Setting", "value": "Hillside Deck" },
+        { "label": "Exposure", "value": "Full Sun" },
+        { "label": "Retention", "value": "Corten Wall" }
+      ],
+      "actions": [
+        { "id": "focus", "label": "Lock Camera Here" },
+        { "id": "blueprint", "label": "Inspect Pool Spec" },
+        { "id": "lighting", "label": "Preview Twilight" }
+      ],
+      "keyframes": [
+        { "t": 0.0, "x": 0.42, "y": 0.43, "visible": true },
+        { "t": 2.0, "x": 0.43, "y": 0.48, "visible": true },
+        { "t": 4.0, "x": 0.45, "y": 0.56, "visible": true },
+        { "t": 5.5, "x": 0.44, "y": 0.68, "visible": true },
+        { "t": 7.0, "x": 0.44, "y": 0.68, "visible": false },
+        { "t": 60.0, "x": 0.15, "y": 0.52, "visible": false },
+        { "t": 62.0, "x": 0.15, "y": 0.52, "visible": true },
+        { "t": 66.0, "x": 0.34, "y": 0.48, "visible": true },
+        { "t": 67.5, "x": 0.38, "y": 0.47, "visible": true }
+      ]
+    },
+    {
+      "id": "shaded-carport",
+      "badge": "02",
+      "title": "Bougainvillea Timber Carport",
+      "category": "Arrival & Grounds",
+      "summary": "Dual-bay timber pergola carport framed by vibrant bougainvillea and dry-laid Sardinian stone paving.",
+      "blueprintNote": "Adjacent automated Corten-steel estate gate opens directly onto the natural flagstone motor court.",
+      "metrics": [
+        { "label": "Capacity", "value": "2 Vehicles" },
+        { "label": "Paving", "value": "Sardinian Stone" },
+        { "label": "Gate", "value": "Motorized" }
+      ],
+      "actions": [
+        { "id": "focus", "label": "Lock Camera Here" },
+        { "id": "blueprint", "label": "Inspect Arrival Spec" },
+        { "id": "tour", "label": "Schedule Private Tour" }
+      ],
+      "keyframes": [
+        { "t": 0.0, "x": 0.79, "y": 0.39, "visible": true },
+        { "t": 2.0, "x": 0.88, "y": 0.40, "visible": true },
+        { "t": 3.5, "x": 0.92, "y": 0.42, "visible": false },
+        { "t": 60.5, "x": 0.44, "y": 0.39, "visible": false },
+        { "t": 62.0, "x": 0.45, "y": 0.39, "visible": true },
+        { "t": 66.0, "x": 0.68, "y": 0.39, "visible": true },
+        { "t": 67.5, "x": 0.74, "y": 0.39, "visible": true }
+      ]
+    },
+    {
+      "id": "veranda-pergola",
+      "badge": "03",
+      "title": "Gabled Veranda & Outdoor BBQ",
+      "category": "Alfresco Terrace",
+      "summary": "Covered white-beam veranda featuring monolithic stone columns, wicker alfresco dining, and built-in outdoor grilling station.",
+      "blueprintNote": "Deep cantilevered rafters shade the sliding glass threshold while framing open valley views.",
+      "metrics": [
+        { "label": "Structure", "value": "White Timber" },
+        { "label": "Columns", "value": "Granite Monolith" },
+        { "label": "Dining", "value": "6-Seat + BBQ" }
+      ],
+      "actions": [
+        { "id": "focus", "label": "Lock Camera Here" },
+        { "id": "blueprint", "label": "Inspect Veranda Spec" },
+        { "id": "lighting", "label": "Preview Twilight" }
+      ],
+      "keyframes": [
+        { "t": 0.0, "x": 0.48, "y": 0.30, "visible": true },
+        { "t": 4.0, "x": 0.51, "y": 0.30, "visible": true },
+        { "t": 6.0, "x": 0.54, "y": 0.27, "visible": true },
+        { "t": 8.0, "x": 0.68, "y": 0.52, "visible": true },
+        { "t": 9.2, "x": 0.68, "y": 0.52, "visible": false },
+        { "t": 14.5, "x": 0.36, "y": 0.55, "visible": false },
+        { "t": 16.0, "x": 0.22, "y": 0.58, "visible": true },
+        { "t": 18.0, "x": 0.62, "y": 0.56, "visible": true },
+        { "t": 19.2, "x": 0.62, "y": 0.56, "visible": false },
+        { "t": 64.0, "x": 0.41, "y": 0.31, "visible": false },
+        { "t": 65.5, "x": 0.41, "y": 0.31, "visible": true },
+        { "t": 67.5, "x": 0.43, "y": 0.31, "visible": true }
+      ]
+    },
+    {
+      "id": "vaulted-dining",
+      "badge": "04",
+      "title": "Vaulted Beam Living & Dining",
+      "category": "Main Residence",
+      "summary": "Sunlit open-plan salon with exposed bleached-timber rafters, panoramic picture window, and radial-veneer dining table.",
+      "blueprintNote": "Dual-aspect glazing links the indoor salon seamlessly to both the pool terrace and shaded side lounge.",
+      "metrics": [
+        { "label": "Ceiling", "value": "Vaulted Beam" },
+        { "label": "Glazing", "value": "Dual Aspect" },
+        { "label": "Climate", "value": "Split A/C" }
+      ],
+      "actions": [
+        { "id": "focus", "label": "Lock Camera Here" },
+        { "id": "blueprint", "label": "Inspect Interior Spec" },
+        { "id": "tour", "label": "Schedule Private Tour" }
+      ],
+      "keyframes": [
+        { "t": 9.5, "x": 0.44, "y": 0.65, "visible": false },
+        { "t": 10.0, "x": 0.44, "y": 0.65, "visible": true },
+        { "t": 12.0, "x": 0.42, "y": 0.75, "visible": true },
+        { "t": 16.0, "x": 0.38, "y": 0.78, "visible": true },
+        { "t": 18.0, "x": 0.36, "y": 0.75, "visible": true },
+        { "t": 19.5, "x": 0.55, "y": 0.45, "visible": true },
+        { "t": 21.5, "x": 0.55, "y": 0.45, "visible": false }
+      ]
+    },
+    {
+      "id": "mosaic-kitchen",
+      "badge": "05",
+      "title": "Mosaic-Tiled Kitchenette",
+      "category": "Culinary",
+      "summary": "Compact modern galley kitchen finished with warm stone-mosaic backsplash, integrated convection oven, and breakfast peninsula.",
+      "blueprintNote": "Matte cream cabinetry and flush recessed LED ceiling illumination keep sightlines clean across the living volume.",
+      "metrics": [
+        { "label": "Finish", "value": "Stone Mosaic" },
+        { "label": "Appliances", "value": "Built-In" },
+        { "label": "Counter", "value": "Oak & Stone" }
+      ],
+      "actions": [
+        { "id": "focus", "label": "Lock Camera Here" },
+        { "id": "blueprint", "label": "Inspect Kitchen Spec" }
+      ],
+      "keyframes": [
+        { "t": 9.8, "x": 0.53, "y": 0.42, "visible": false },
+        { "t": 10.2, "x": 0.53, "y": 0.42, "visible": true },
+        { "t": 12.0, "x": 0.53, "y": 0.42, "visible": false },
+        { "t": 19.2, "x": 0.14, "y": 0.50, "visible": false },
+        { "t": 20.0, "x": 0.14, "y": 0.50, "visible": true },
+        { "t": 21.8, "x": 0.14, "y": 0.50, "visible": false }
+      ]
+    },
+    {
+      "id": "primary-suite",
+      "badge": "06",
+      "title": "Master Suite & Vessel Bath",
+      "category": "Private Quarters",
+      "summary": "Vaulted-ceiling primary bedroom with custom floor-to-ceiling wardrobes and an en-suite bathroom featuring a sculptural vessel basin.",
+      "blueprintNote": "Porcelain wood-plank flooring flows continuously from the main hall into the sleeping quarters and bath.",
+      "metrics": [
+        { "label": "Wardrobes", "value": "Full-Height" },
+        { "label": "Bath", "value": "Vessel Basin" },
+        { "label": "Flooring", "value": "Porcelain" }
+      ],
+      "actions": [
+        { "id": "focus", "label": "Lock Camera Here" },
+        { "id": "blueprint", "label": "Inspect Suite Spec" },
+        { "id": "tour", "label": "Schedule Private Tour" }
+      ],
+      "keyframes": [
+        { "t": 24.0, "x": 0.53, "y": 0.48, "visible": false },
+        { "t": 24.9, "x": 0.53, "y": 0.48, "visible": true },
+        { "t": 26.5, "x": 0.56, "y": 0.52, "visible": true },
+        { "t": 28.0, "x": 0.56, "y": 0.52, "visible": false }
+      ]
+    },
+    {
+      "id": "courtyard-patio",
+      "badge": "07",
+      "title": "Sunken Stone Courtyard",
+      "category": "Lower Level",
+      "summary": "Sheltered lower-level flagstone patio enclosed by whitewashed curving retaining walls, white timber pergola, and wrought-iron seating.",
+      "blueprintNote": "Natural porphyry flagstone paving links the terraced garden pathway directly to the independent lower guest wing.",
+      "metrics": [
+        { "label": "Paving", "value": "Porphyry Stone" },
+        { "label": "Access", "value": "Private Entry" },
+        { "label": "Shade", "value": "Timber Pergola" }
+      ],
+      "actions": [
+        { "id": "focus", "label": "Lock Camera Here" },
+        { "id": "blueprint", "label": "Inspect Courtyard Spec" },
+        { "id": "lighting", "label": "Preview Twilight" }
+      ],
+      "keyframes": [
+        { "t": 38.0, "x": 0.41, "y": 0.56, "visible": false },
+        { "t": 39.0, "x": 0.41, "y": 0.56, "visible": true },
+        { "t": 41.0, "x": 0.40, "y": 0.60, "visible": true },
+        { "t": 43.0, "x": 0.58, "y": 0.50, "visible": true },
+        { "t": 44.2, "x": 0.58, "y": 0.50, "visible": false },
+        { "t": 54.0, "x": 0.73, "y": 0.56, "visible": false },
+        { "t": 55.0, "x": 0.73, "y": 0.56, "visible": true },
+        { "t": 56.5, "x": 0.73, "y": 0.56, "visible": false }
+      ]
+    },
+    {
+      "id": "guest-suite",
+      "badge": "08",
+      "title": "Guest Wing & Glass-Block Wall",
+      "category": "Lower Residence",
+      "summary": "Self-contained lower residence featuring an illuminated amber glass-block partition, full dining area, lounge, and second kitchen.",
+      "blueprintNote": "Stepped architectural glass blocks diffuse warm interior light into the private sleeping alcove behind the dining wall.",
+      "metrics": [
+        { "label": "Feature", "value": "Glass Blocks" },
+        { "label": "Layout", "value": "Self-Contained" },
+        { "label": "Kitchen", "value": "Full Galley" }
+      ],
+      "actions": [
+        { "id": "focus", "label": "Lock Camera Here" },
+        { "id": "blueprint", "label": "Inspect Guest Wing" },
+        { "id": "tour", "label": "Schedule Private Tour" }
+      ],
+      "keyframes": [
+        { "t": 44.5, "x": 0.40, "y": 0.52, "visible": false },
+        { "t": 45.2, "x": 0.39, "y": 0.52, "visible": true },
+        { "t": 48.0, "x": 0.36, "y": 0.52, "visible": true },
+        { "t": 51.0, "x": 0.72, "y": 0.50, "visible": true },
+        { "t": 52.8, "x": 0.72, "y": 0.50, "visible": false }
+      ]
+    }
+  ]
+}
