@@ -17,7 +17,7 @@ Requires Node.js (no external npm dependencies):
 npm start
 ```
 
-Then open http://127.0.0.1:4173/ in your browser. (`server.mjs` supports HTTP `206 Partial Content` byte-range requests for instant `<video>` seeking.)
+Then open http://127.0.0.1:4173/ in your browser. (`scripts/dev-server.mjs` supports HTTP `206 Partial Content` byte-range requests for instant `<video>` seeking.)
 
 ## Static / GitHub Pages Hosting
 

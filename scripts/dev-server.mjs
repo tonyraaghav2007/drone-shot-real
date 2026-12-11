@@ -2,7 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const ROOT = import.meta.dirname;
+const ROOT = path.resolve(import.meta.dirname, '..');
 const PORT = Number(process.env.PORT || 4173);
 
 const MIME = {

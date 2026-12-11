@@ -5,6 +5,6 @@
   "type": "module",
   "description": "Interactive scroll-scrubbed FPV drone tour MP4 website with tracked clickable architectural hotspots and Pin Studio.",
   "scripts": {
-    "start": "node server.mjs"
+    "start": "node scripts/dev-server.mjs"
   }
 }
